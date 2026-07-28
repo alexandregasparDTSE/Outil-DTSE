@@ -42,6 +42,7 @@ export default function App() {
   const [enCoursEnregistrement, setEnCoursEnregistrement] = useState(false);
   const [progressionSave, setProgressionSave] = useState(0);
   const [enCoursGenerationPDF, setEnCoursGenerationPDF] = useState(false);
+  const [enCoursEnvoiMail, setEnCoursEnvoiMail] = useState(false); // NOUVEAU: Etat pour l'envoi d'email
 
   const [emailsSelectionnes, setEmailsSelectionnes] = useState([]);
   
@@ -90,8 +91,20 @@ export default function App() {
     puissanceProjetee: 30,
     nbrLuminaires: 100,
     coutKwh: 0.17,
-    investissement: 11700
+    investissement: 11700,
+    // NOUVEAU: Structure pour le rapport de maintenance
+    maintenanceTasks: [{ equipement: '', statut: 'OK', action: '', notes: '' }]
   });
+
+  // --- NOUVEAU : CALCULS AUTOMATIQUES DU ROI POUR L'AFFICHAGE EN TEMPS RÉEL ---
+  const nbrHeuresAn = 24 * 365;
+  const consoActuelleKwh = (Number(brouillon.puissanceActuelle) * Number(brouillon.nbrLuminaires) * nbrHeuresAn) / 1000;
+  const coutActuelAn = consoActuelleKwh * Number(brouillon.coutKwh);
+  const consoProjeteeKwh = ((Number(brouillon.puissanceProjetee) * Number(brouillon.nbrLuminaires) * nbrHeuresAn) / 1000) / 16;
+  const coutProjeteAn = consoProjeteeKwh * Number(brouillon.coutKwh);
+  const economieAnnuelle = coutActuelAn - coutProjeteAn;
+  const invest = Number(brouillon.investissement) || 0;
+  const tempsRoiMois = economieAnnuelle > 0 ? (invest / economieAnnuelle) * 12 : 0;
 
   const deduireNomAuteur = (emailAdresse) => {
     if (!emailAdresse) return '';
@@ -141,7 +154,11 @@ export default function App() {
   const selectionnerBrouillon = (id) => {
     setIdBrouillonActif(id);
     const choisi = listeBrouillons.find(b => b.id === id);
-    if (choisi) setBrouillon(choisi);
+    if (choisi) {
+        // Sécurité pour les anciens brouillons
+        if (!choisi.maintenanceTasks) choisi.maintenanceTasks = [{ equipement: '', statut: 'OK', action: '', notes: '' }];
+        setBrouillon(choisi);
+    }
   };
 
   const creerNouveauBrouillon = async () => {
@@ -164,7 +181,8 @@ export default function App() {
       puissanceProjetee: 30,
       nbrLuminaires: 100,
       coutKwh: 0.17,
-      investissement: 11700
+      investissement: 11700,
+      maintenanceTasks: [{ equipement: '', statut: 'OK', action: '', notes: '' }] // NOUVEAU
     };
     await setDoc(doc(db, "brouillons", idNouveau), nouveau);
     setIdBrouillonActif(idNouveau);
@@ -319,6 +337,7 @@ export default function App() {
     }
   };
 
+  // --- NOUVEAU: GESTION PDF POUR MAINTENANCE ENGIE ---
   const preparerStructurePDF = () => {
     let pdfContent = [];
     
@@ -326,6 +345,14 @@ export default function App() {
       const objetFormatte = brouillon.objet ? brouillon.objet.toUpperCase() : 'NON DÉFINI';
       pdfContent.push({ 
         table: { widths: ['*'], body: [[{ text: `RAPPORT D'INTERVENTION : ${objetFormatte}`, fillColor: '#0f172a', color: '#ffffff', alignment: 'center', bold: true, fontSize: 13, margin: [5, 10, 5, 10] }]] }, 
+        layout: 'noBorders', 
+        margin: [0, 0, 0, 15]
+      });
+    } else if (brouillon.typologie === 'Maintenance') {
+      // PDF spécifique pour la maintenance ENGIE
+      const objetFormatte = brouillon.objet ? brouillon.objet.toUpperCase() : 'NON DÉFINI';
+      pdfContent.push({ 
+        table: { widths: ['*'], body: [[{ text: `RAPPORT DE MAINTENANCE ENGIE : ${objetFormatte}`, fillColor: '#00a0dc', color: '#ffffff', alignment: 'center', bold: true, fontSize: 13, margin: [5, 10, 5, 10] }]] }, 
         layout: 'noBorders', 
         margin: [0, 0, 0, 15]
       });
@@ -346,7 +373,6 @@ export default function App() {
     if (logoBase64 && typeof logoBase64 === 'string' && logoBase64.startsWith('data:image')) {
       pdfContent.push({
         columns: [
-          // CORRECTION : Marge haute à 0 pour aligner le logo avec le titre INFORMATIONS GÉNÉRALES
           { image: logoBase64, fit: [140, 90], alignment: 'center', width: '45%', margin: [0, 0, 0, 0] },
           { text: infosGeneralesText, margin: [15, 0, 0, 0], lineHeight: 1.3, width: '55%' }
         ], 
@@ -412,16 +438,44 @@ export default function App() {
           }
         });
       }
-    } else {
-      const nbrHeuresAn = 24 * 365;
-      const consoActuelleKwh = (Number(brouillon.puissanceActuelle) * Number(brouillon.nbrLuminaires) * nbrHeuresAn) / 1000;
-      const coutActuelAn = consoActuelleKwh * Number(brouillon.coutKwh);
-      const consoProjeteeKwh = ((Number(brouillon.puissanceProjetee) * Number(brouillon.nbrLuminaires) * nbrHeuresAn) / 1000) / 16;
-      const coutProjeteAn = consoProjeteeKwh * Number(brouillon.coutKwh);
-      const economieAnnuelle = coutActuelAn - coutProjeteAn;
-      const invest = Number(brouillon.investissement) || 0;
-      const tempsRoiMois = economieAnnuelle > 0 ? (invest / economieAnnuelle) * 12 : 0;
+    } else if (brouillon.typologie === 'Maintenance') {
+      // --- TABLEAU DE MAINTENANCE POUR PDF ---
+      pdfContent.push(
+        { text: 'DÉTAIL DE LA MAINTENANCE', fontSize: 11, bold: true, color: '#ffffff', fillColor: '#00a0dc', margin: [5, 4, 5, 4] },
+        { text: brouillon.objet || 'Revue des équipements techniques.', fontSize: 10, lineHeight: 1.4, color: '#334155', margin: [5, 8, 5, 20] }
+      );
 
+      const tableBody = [
+        [
+          { text: 'Équipement / Tâche', bold: true, fillColor: '#f1f5f9' }, 
+          { text: 'Statut', bold: true, fillColor: '#f1f5f9' }, 
+          { text: 'Action effectuée/requise', bold: true, fillColor: '#f1f5f9' }, 
+          { text: 'Notes', bold: true, fillColor: '#f1f5f9' }
+        ]
+      ];
+
+      if (brouillon.maintenanceTasks) {
+        brouillon.maintenanceTasks.forEach(task => {
+          let colorStatut = '#334155';
+          if(task.statut === 'OK') colorStatut = '#16a34a';
+          if(task.statut === 'Défaut') colorStatut = '#ef4444';
+          if(task.statut === 'A surveiller') colorStatut = '#eab308';
+
+          tableBody.push([
+            { text: task.equipement || '-', fontSize: 10 },
+            { text: task.statut, fontSize: 10, color: colorStatut, bold: true },
+            { text: task.action || '-', fontSize: 10 },
+            { text: task.notes || '-', fontSize: 10 }
+          ]);
+        });
+      }
+
+      pdfContent.push({
+        table: { headerRows: 1, widths: ['30%', '15%', '25%', '30%'], body: tableBody },
+        layout: 'lightHorizontalLines', margin: [0, 0, 0, 20]
+      });
+
+    } else { // typologie === 'ROI'
       pdfContent.push(
         { text: 'ANALYSE DE RENTABILITÉ ÉLECTRIQUE', fontSize: 11, bold: true, color: '#ffffff', fillColor: '#1e293b', margin: [5, 4, 5, 4] },
         { text: brouillon.objet || 'Rentabilité énergétique de l\'éclairage du site.', fontSize: 10, lineHeight: 1.4, color: '#334155', margin: [5, 8, 5, 20] },
@@ -459,19 +513,18 @@ export default function App() {
           if (logoBase64 && typeof logoBase64 === 'string' && logoBase64.startsWith('data:image')) {
             return {
               columns: [
-                // CORRECTION : Étoile pour prendre l'espace vide à gauche, logo en largeur auto, et texte collé à droite.
                 { text: '', width: '*' }, 
                 { 
                   image: logoBase64, 
                   fit: [25, 25], 
-                  margin: [0, 3, 10, 0], // Remonté très légèrement et espacé de 10px à droite avec le texte
+                  margin: [0, 3, 10, 0], 
                   width: 'auto' 
                 },
                 { 
                   text: `${brouillon.titre || 'Rapport'} - ${new Date().toLocaleDateString()} - ${nomCompletAuteur}`, 
                   fontSize: 8, 
                   color: '#64748b', 
-                  margin: [0, 10, 40, 0], // 40px de marge avec le bord droit de la page
+                  margin: [0, 10, 40, 0],
                   width: 'auto' 
                 }
               ],
@@ -519,10 +572,65 @@ export default function App() {
       const mailtoUrl = `mailto:${destinataires}?subject=${encodeURIComponent(`[DTSE] Rapport ${brouillon.lot || ''} : ${brouillon.titre}`)}&body=${encodeURIComponent(corpsTexteHTML)}`;
       
       window.location.href = mailtoUrl;
+      
+      // On génère le PDF juste après pour que l'utilisateur l'ait en téléchargement et l'attache manuellement.
       genererPDF();
     } catch (err) {
       console.error(err);
       alert("Impossible de préparer l'email.");
+    }
+  };
+
+  // --- NOUVEAU: FONCTION D'ENVOI AUTOMATIQUE PAR FIREBASE ---
+  const envoyerEmailAvecPieceJointe = async () => {
+    if (emailsSelectionnes.length === 0) {
+      alert("❌ Veuillez sélectionner au moins un destinataire.");
+      return;
+    }
+
+    // 1. Avertissement temporaire
+    alert("Ceci est la fonction préparée pour l'envoi Firebase Cloud Functions.\n\nPour que cela fonctionne, vous devez configurer une Cloud Function Firebase et un service (Nodemailer/SendGrid). Le PDF va être généré en Base64.");
+
+    setEnCoursEnvoiMail(true);
+    
+    try {
+      const pdfContent = preparerStructurePDF();
+      const docDefinition = { content: pdfContent, defaultStyle: { font: 'Roboto' } };
+      
+      const pdfDocGenerator = pdfMake.createPdf(docDefinition);
+      
+      // Récupération du PDF en base64 pour l'envoi par API API
+      pdfDocGenerator.getBase64(async (dataBase64) => {
+        
+        /*  === DEBUT DU CODE A DECOMMENTER QUAND LE BACKEND EST PRET ===
+        const payload = {
+          to: emailsSelectionnes,
+          subject: `[DTSE] Rapport ${brouillon.lot || ''} : ${brouillon.titre}`,
+          body: `Bonjour, veuillez trouver ci-joint le rapport...`,
+          attachmentBase64: dataBase64,
+          attachmentName: 'rapport-dtse.pdf'
+        };
+
+        const response = await fetch('URL_DE_TA_CLOUD_FUNCTION_FIREBASE', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+
+        if(response.ok) {
+           alert("Email envoyé avec succès !");
+        } else {
+           alert("Erreur lors de l'envoi côté serveur.");
+        }
+        === FIN DU CODE A DECOMMENTER === */
+
+        console.log("PDF Base64 prêt à être envoyé :", dataBase64.substring(0, 100) + "...");
+        setEnCoursEnvoiMail(false);
+      });
+
+    } catch(err) {
+      console.error(err);
+      setEnCoursEnvoiMail(false);
     }
   };
 
@@ -570,6 +678,13 @@ export default function App() {
         <div style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', backgroundColor: 'rgba(255,255,255,0.95)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', zIndex: 9998 }}>
           <div style={{ width: '45px', height: '45px', border: '3px solid #e2e8f0', borderTop: '3px solid #0f172a', borderRadius: '50%', animation: 'rotateSpinner 0.6s linear infinite', marginBottom: '25px' }}></div>
           <p style={{ fontWeight: 'bold', textTransform: 'uppercase', fontSize: '13px', letterSpacing: '1.5px', color: '#0f172a' }}>Mise en page du rapport PDF...</p>
+        </div>
+      )}
+
+      {enCoursEnvoiMail && (
+        <div style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', backgroundColor: 'rgba(255,255,255,0.95)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', zIndex: 9998 }}>
+          <div style={{ width: '45px', height: '45px', border: '3px solid #e2e8f0', borderTop: '3px solid #3b82f6', borderRadius: '50%', animation: 'rotateSpinner 0.6s linear infinite', marginBottom: '25px' }}></div>
+          <p style={{ fontWeight: 'bold', textTransform: 'uppercase', fontSize: '13px', letterSpacing: '1.5px', color: '#3b82f6' }}>Envoi automatique en cours...</p>
         </div>
       )}
 
@@ -645,6 +760,8 @@ export default function App() {
                     <label className="label-base">Type de document</label>
                     <select className="input-base" value={brouillon.typologie} onChange={(e) => setBrouillon({ ...brouillon, typologie: e.target.value })}>
                       <option value="Intervention">Rapport d'intervention</option>
+                      {/* NOUVEAU: Option Maintenance */}
+                      <option value="Maintenance">Suivi de Maintenance ENGIE</option>
                       <option value="ROI">Calculateur de ROI Éclairage</option>
                     </select>
                   </div>
@@ -709,7 +826,28 @@ export default function App() {
                     ))}
                     <button onClick={() => setBrouillon({ ...brouillon, parties: [...brouillon.parties, { titre: '', contenu: '', images: [] }] })} className="btn btn-secondary" style={{ width: '100%', borderStyle: 'dashed', padding: '20px', color: '#475569', fontSize: '13px' }}>+ Ajouter une nouvelle section technique</button>
                   </div>
+                ) : brouillon.typologie === 'Maintenance' ? (
+                  // --- NOUVEAU: UI MAINTENANCE ENGIE ---
+                  <div style={{ borderTop: '2px solid #f1f5f9', paddingTop: '35px' }}>
+                    <h4 style={{ marginBottom: '15px' }}>Détail des équipements vérifiés</h4>
+                    {brouillon.maintenanceTasks?.map((task, idx) => (
+                      <div key={idx} style={{ display: 'flex', gap: '10px', marginBottom: '15px', alignItems: 'center', flexWrap: 'wrap', backgroundColor: '#f8fafc', padding: '15px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                        <input className="input-base" style={{ flex: 2, marginTop: 0 }} placeholder="Nom équipement..." value={task.equipement} onChange={(e) => { const nTasks = [...brouillon.maintenanceTasks]; nTasks[idx].equipement = e.target.value; setBrouillon({...brouillon, maintenanceTasks: nTasks}); }} />
+                        <select className="input-base" style={{ flex: 1, marginTop: 0 }} value={task.statut} onChange={(e) => { const nTasks = [...brouillon.maintenanceTasks]; nTasks[idx].statut = e.target.value; setBrouillon({...brouillon, maintenanceTasks: nTasks}); }}>
+                          <option value="OK">🟢 OK</option>
+                          <option value="A surveiller">🟠 A surveiller</option>
+                          <option value="Défaut">🔴 Défaut</option>
+                        </select>
+                        <input className="input-base" style={{ flex: 2, marginTop: 0 }} placeholder="Action effectuée/requise..." value={task.action} onChange={(e) => { const nTasks = [...brouillon.maintenanceTasks]; nTasks[idx].action = e.target.value; setBrouillon({...brouillon, maintenanceTasks: nTasks}); }} />
+                        <input className="input-base" style={{ flex: 2, marginTop: 0 }} placeholder="Notes / Détails..." value={task.notes} onChange={(e) => { const nTasks = [...brouillon.maintenanceTasks]; nTasks[idx].notes = e.target.value; setBrouillon({...brouillon, maintenanceTasks: nTasks}); }} />
+                        
+                        <button onClick={() => { const nTasks = brouillon.maintenanceTasks.filter((_, i) => i !== idx); setBrouillon({...brouillon, maintenanceTasks: nTasks}); }} style={{ background: 'transparent', border: 'none', color: '#ef4444', fontWeight: 'bold', cursor: 'pointer', fontSize: '18px' }}>✕</button>
+                      </div>
+                    ))}
+                    <button onClick={() => setBrouillon({ ...brouillon, maintenanceTasks: [...(brouillon.maintenanceTasks || []), { equipement: '', statut: 'OK', action: '', notes: '' }] })} className="btn btn-secondary" style={{ width: '100%', borderStyle: 'dashed', padding: '15px', color: '#475569', fontSize: '13px' }}>+ Ajouter un équipement</button>
+                  </div>
                 ) : (
+                  // --- MODIFIÉ: AFFICHAGE DES CALCULS DE ROI EN DIRECT ---
                   <div style={{ border: '1px solid #e2e8f0', borderRadius: '12px', padding: '35px', backgroundColor: '#f8fafc', marginBottom: '35px' }}>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '25px' }}>
                       <label className="label-base">Nbr luminaires: <input type="number" className="input-base" value={brouillon.nbrLuminaires} onChange={(e) => setBrouillon({ ...brouillon, nbrLuminaires: Number(e.target.value) })} /></label>
@@ -717,6 +855,13 @@ export default function App() {
                       <label className="label-base">Puissance LED (W): <input type="number" className="input-base" value={brouillon.puissanceProjetee} onChange={(e) => setBrouillon({ ...brouillon, puissanceProjetee: Number(e.target.value) })} /></label>
                       <label className="label-base">Coût élec (€/kWh): <input type="number" step="0.01" className="input-base" value={brouillon.coutKwh} onChange={(e) => setBrouillon({ ...brouillon, coutKwh: Number(e.target.value) })} /></label>
                       <label className="label-base" style={{ gridColumn: '1 / -1' }}>Devis total estimé (€ HT): <input type="number" className="input-base" value={brouillon.investissement} onChange={(e) => setBrouillon({ ...brouillon, investissement: Number(e.target.value) })} style={{ fontSize: '16px', fontWeight: 'bold' }} /></label>
+                    </div>
+
+                    <div style={{ marginTop: '30px', padding: '20px', backgroundColor: '#ffffff', border: '2px solid #16a34a', borderRadius: '8px' }}>
+                      <h4 style={{ margin: '0 0 15px 0', color: '#16a34a' }}>Résultat Estimé (En direct)</h4>
+                      <p style={{ margin: '5px 0' }}><strong>Économie d'énergie :</strong> {Math.round(consoActuelleKwh - consoProjeteeKwh).toLocaleString()} kWh/an</p>
+                      <p style={{ margin: '5px 0' }}><strong>Économie financière :</strong> <span style={{ color: '#16a34a', fontWeight: 'bold' }}>{Math.round(economieAnnuelle).toLocaleString()} €/an</span></p>
+                      <p style={{ margin: '5px 0' }}><strong>Temps de retour (ROI) :</strong> {Math.round(tempsRoiMois)} mois</p>
                     </div>
                   </div>
                 )}
@@ -750,9 +895,19 @@ export default function App() {
                       <h4 style={{ fontSize: '15px', fontWeight: 'bold', textTransform: 'uppercase', letterSpacing: '1px', margin: 0, color: '#0f172a' }}>📬 Diffusion par E-mail</h4>
                       <p style={{ fontSize: '12px', color: '#64748b', margin: '6px 0 0 0' }}>Cochez les contacts pour générer automatiquement l'envoi.</p>
                     </div>
-                    <button onClick={declencherEmailOutlook} className="btn btn-primary" style={{ backgroundColor: '#1e293b' }}>
-                      📧 Préparer le mail ({emailsSelectionnes.length})
-                    </button>
+                    
+                    <div style={{ display: 'flex', gap: '10px' }}>
+                      {/* BOUTON OUTLOOK CLASSIQUE */}
+                      <button onClick={declencherEmailOutlook} className="btn btn-outline">
+                         Ouvrir via Outlook
+                      </button>
+                      
+                      {/* NOUVEAU BOUTON FIREBASE (AUTOMATIQUE AVEC PJ) */}
+                      <button onClick={envoyerEmailAvecPieceJointe} className="btn btn-primary" style={{ backgroundColor: '#1e293b' }}>
+                        📧 Envoyer Automatiquement ({emailsSelectionnes.length})
+                      </button>
+                    </div>
+
                   </div>
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '25px' }}>
