@@ -554,27 +554,7 @@ export default function App() {
     }
   };
 
-  const declencherEmailOutlook = () => {
-    if (emailsSelectionnes.length === 0) {
-      alert("❌ Veuillez sélectionner au moins un destinataire.");
-      return;
-    }
-    try {
-      const destinataires = emailsSelectionnes.join(';');
-      const corpsTexteHTML = `Bonjour,\n\nVeuillez trouver ci-joint le rapport officiel de la DTSE concernant : "${brouillon.objet || 'Intervention technique'}".\n\nLot technique : ${brouillon.lot || 'Non spécifié'}\nDate du rapport : ${new Date().toLocaleDateString()}\n\nRestant à votre disposition.\n\nCordialement,\n\n${nomCompletAuteur}\nDTSE - DIRECTION TECHNIQUE DES SALLES ET DE L'EXPLOITATION`;
-      
-      const mailtoUrl = `mailto:${destinataires}?subject=${encodeURIComponent(`[DTSE] Rapport ${brouillon.lot || ''} : ${brouillon.titre}`)}&body=${encodeURIComponent(corpsTexteHTML)}`;
-      
-      window.location.href = mailtoUrl;
-      
-      genererPDF();
-    } catch (err) {
-      console.error(err);
-      alert("Impossible de préparer l'email.");
-    }
-  };
-
-  // --- NOUVEAU: SOLUTION 3 - PARTAGE NATIVE (API WEB SHARE) ---
+  // --- NOUVEAU: SOLUTION ROBUSTE POUR ENVOI PC / MOBILE ---
   const partagerPdfNativement = async () => {
     if (emailsSelectionnes.length === 0) {
       alert("❌ Veuillez sélectionner au moins un destinataire.");
@@ -587,40 +567,47 @@ export default function App() {
       const pdfContent = preparerStructurePDF();
       const docDefinition = { content: pdfContent, defaultStyle: { font: 'Roboto' } };
       
-      // Nettoyage du nom de fichier
       const auteurClean = nomCompletAuteur.replace(/\s+/g, '_');
       const objetClean = (brouillon.objet || 'rapport').slice(0, 50).replace(/[<>:"\/\\|?*]/g, '').replace(/\s+/g, '_');
       const nomFichierPDF = `${auteurClean}-${objetClean}.pdf`;
 
-      // 1. Obtenir le PDF sous forme de Blob
-      pdfMake.createPdf(docDefinition).getBlob(async (blob) => {
-        // 2. Créer un objet File exploitable par le navigateur
-        const file = new File([blob], nomFichierPDF, { type: 'application/pdf' });
-
-        // 3. Vérifier si le navigateur supporte le partage de fichiers
-        if (navigator.canShare && navigator.canShare({ files: [file] })) {
-          try {
-            const destinataires = emailsSelectionnes.join('; ');
-            
-            await navigator.share({
-              files: [file],
-              title: `[DTSE] Rapport : ${brouillon.titre}`,
-              text: `À copier dans le champ destinataire :\n${destinataires}\n\n---\nBonjour,\n\nVeuillez trouver ci-joint le rapport de la DTSE concernant "${brouillon.objet}".\n\nCordialement,\n${nomCompletAuteur}\nDTSE - DIRECTION TECHNIQUE DES SALLES ET DE L'EXPLOITATION`
-            });
-            
-            setEnCoursEnvoiMail(false);
-          } catch (error) {
-            console.error("Partage annulé ou échoué :", error);
-            setEnCoursEnvoiMail(false);
-          }
-        } else {
-          alert("⚠️ Le partage direct de fichier n'est pas supporté par votre navigateur (privilégiez Edge, Chrome ou Safari moderne). Utilisez plutôt le bouton 'Ouvrir via Outlook'.");
-          setEnCoursEnvoiMail(false);
-        }
+      // Récupération sécurisée du Blob via une Promise
+      const blob = await new Promise((resolve) => {
+        pdfMake.createPdf(docDefinition).getBlob(resolve);
       });
+
+      const file = new File([blob], nomFichierPDF, { type: 'application/pdf' });
+      const destinataires = emailsSelectionnes.join(';');
+      const corpsTexteHTML = `Bonjour,\n\nVeuillez trouver ci-joint le rapport officiel de la DTSE concernant : "${brouillon.objet || 'Intervention technique'}".\n\nLot technique : ${brouillon.lot || 'Non spécifié'}\nDate du rapport : ${new Date().toLocaleDateString()}\n\nRestant à votre disposition.\n\nCordialement,\n\n${nomCompletAuteur}\nDTSE - DIRECTION TECHNIQUE DES SALLES ET DE L'EXPLOITATION`;
+
+      // 1. Essai de l'API native (très performant sur mobile/Mac Safari)
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try {
+          await navigator.share({
+            files: [file],
+            title: `[DTSE] Rapport : ${brouillon.titre}`,
+            text: corpsTexteHTML
+          });
+        } catch (error) {
+          console.warn("Partage API annulé par l'utilisateur ou échoué", error);
+        }
+      } else {
+        // 2. Fallback Intelligent pour les PC Windows/Chrome : 
+        // L'API Share bug souvent ici, donc on télécharge le PDF ET on ouvre Outlook pré-rempli.
+        alert("Téléchargement du PDF... Une fenêtre Outlook va s'ouvrir, il vous suffira de glisser le fichier téléchargé dedans.");
+        
+        // Téléchargement forcé
+        pdfMake.createPdf(docDefinition).download(nomFichierPDF);
+        
+        // Ouverture Outlook
+        const mailtoUrl = `mailto:${destinataires}?subject=${encodeURIComponent(`[DTSE] Rapport ${brouillon.lot || ''} : ${brouillon.titre}`)}&body=${encodeURIComponent(corpsTexteHTML)}`;
+        window.location.href = mailtoUrl;
+      }
     } catch (err) {
       console.error("Erreur lors de la génération PDF :", err);
       alert("Erreur lors de la préparation du fichier.");
+    } finally {
+      // DÉBLOQUE L'ÉCRAN MÊME EN CAS DE PLANTAGE OU ANNULATION
       setEnCoursEnvoiMail(false);
     }
   };
@@ -881,20 +868,12 @@ export default function App() {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '15px', marginBottom: '30px' }}>
                     <div>
                       <h4 style={{ fontSize: '15px', fontWeight: 'bold', textTransform: 'uppercase', letterSpacing: '1px', margin: 0, color: '#0f172a' }}>📬 Diffusion par E-mail</h4>
-                      <p style={{ fontSize: '12px', color: '#64748b', margin: '6px 0 0 0' }}>Cochez les contacts pour générer automatiquement l'envoi.</p>
+                      <p style={{ fontSize: '12px', color: '#64748b', margin: '6px 0 0 0' }}>Partagez le rapport directement via les outils de votre appareil.</p>
                     </div>
                     
-                    <div style={{ display: 'flex', gap: '10px' }}>
-                      <button onClick={declencherEmailOutlook} className="btn btn-outline">
-                         Ouvrir via Outlook
-                      </button>
-                      
-                      {/* BOUTON SOLUTION 3 : WEB SHARE API */}
-                      <button onClick={partagerPdfNativement} className="btn btn-primary" style={{ backgroundColor: '#1e293b' }}>
-                        📲 Partager avec la pièce jointe ({emailsSelectionnes.length})
-                      </button>
-                    </div>
-
+                    <button onClick={partagerPdfNativement} className="btn btn-primary" style={{ backgroundColor: '#1e293b' }}>
+                      📲 Partager le rapport (PDF inclus)
+                    </button>
                   </div>
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '25px' }}>
