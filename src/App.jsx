@@ -422,7 +422,8 @@ export default function App() {
               pdfContent.push({ 
                 table: { widths: ['*'], body: [[{ 
                   image: url1, 
-                  fit: [500, 600], 
+                  // CORRECTION : fit à [500, 350] pour éviter de dépasser la hauteur de la page A4 en format portrait
+                  fit: [500, 350], 
                   alignment: 'center', 
                   margin: [2, 2, 2, 2], 
                   fillColor: '#ffffff' 
@@ -492,50 +493,54 @@ export default function App() {
     return pdfContent;
   };
 
+  // --- FACTORISATION DE LA DEFINITION DU PDF (pour l'utiliser partout) ---
+  const construireDocDefinition = () => {
+    const pdfContent = preparerStructurePDF();
+    return { 
+      content: pdfContent, 
+      pageSize: 'A4', 
+      pageMargins: [40, 40, 40, 60],
+      footer: function(currentPage, pageCount) {
+        if (logoBase64 && typeof logoBase64 === 'string' && logoBase64.startsWith('data:image')) {
+          return {
+            columns: [
+              { text: '', width: '*' }, 
+              { 
+                image: logoBase64, 
+                fit: [25, 25], 
+                margin: [0, 3, 10, 0], 
+                width: 'auto' 
+              },
+              { 
+                text: `${brouillon.titre || 'Rapport'} - ${new Date().toLocaleDateString()} - ${nomCompletAuteur}`, 
+                fontSize: 8, 
+                color: '#64748b', 
+                margin: [0, 10, 40, 0],
+                width: 'auto' 
+              }
+            ],
+            margin: [0, 10, 0, 0]
+          };
+        } else {
+           return {
+            text: `${brouillon.titre || 'Rapport'} - ${new Date().toLocaleDateString()} - ${nomCompletAuteur}`, 
+            fontSize: 8, 
+            alignment: 'right', 
+            color: '#64748b', 
+            margin: [40, 10, 40, 0]
+          };
+        }
+      },
+      defaultStyle: { font: 'Roboto' } 
+    };
+  };
+
   const genererPDF = async () => {
     setEnCoursGenerationPDF(true);
     await new Promise(resolve => setTimeout(resolve, 500));
     
     try {
-      const pdfContent = preparerStructurePDF(); 
-      
-      const docDefinition = { 
-        content: pdfContent, 
-        pageSize: 'A4', 
-        pageMargins: [40, 40, 40, 60],
-        footer: function(currentPage, pageCount) {
-          if (logoBase64 && typeof logoBase64 === 'string' && logoBase64.startsWith('data:image')) {
-            return {
-              columns: [
-                { text: '', width: '*' }, 
-                { 
-                  image: logoBase64, 
-                  fit: [25, 25], 
-                  margin: [0, 3, 10, 0], 
-                  width: 'auto' 
-                },
-                { 
-                  text: `${brouillon.titre || 'Rapport'} - ${new Date().toLocaleDateString()} - ${nomCompletAuteur}`, 
-                  fontSize: 8, 
-                  color: '#64748b', 
-                  margin: [0, 10, 40, 0],
-                  width: 'auto' 
-                }
-              ],
-              margin: [0, 10, 0, 0]
-            };
-          } else {
-             return {
-              text: `${brouillon.titre || 'Rapport'} - ${new Date().toLocaleDateString()} - ${nomCompletAuteur}`, 
-              fontSize: 8, 
-              alignment: 'right', 
-              color: '#64748b', 
-              margin: [40, 10, 40, 0]
-            };
-          }
-        },
-        defaultStyle: { font: 'Roboto' } 
-      };
+      const docDefinition = construireDocDefinition();
       
       const auteurClean = nomCompletAuteur.replace(/\s+/g, '_');
       const objetClean = (brouillon.objet || 'rapport')
@@ -554,8 +559,8 @@ export default function App() {
     }
   };
 
-  // --- NOUVEAU: SOLUTION ROBUSTE POUR ENVOI PC / MOBILE ---
-  const partagerPdfNativement = async () => {
+  // --- NOUVEAU : FONCTION ROBUSTE D'ENVOI D'EMAIL (Téléchargement direct + Délai + Mailto) ---
+  const preparerEtEnvoyerMail = async () => {
     if (emailsSelectionnes.length === 0) {
       alert("❌ Veuillez sélectionner au moins un destinataire.");
       return;
@@ -564,50 +569,33 @@ export default function App() {
     setEnCoursEnvoiMail(true);
 
     try {
-      const pdfContent = preparerStructurePDF();
-      const docDefinition = { content: pdfContent, defaultStyle: { font: 'Roboto' } };
-      
+      // 1. Préparation du document
+      const docDefinition = construireDocDefinition();
       const auteurClean = nomCompletAuteur.replace(/\s+/g, '_');
       const objetClean = (brouillon.objet || 'rapport').slice(0, 50).replace(/[<>:"\/\\|?*]/g, '').replace(/\s+/g, '_');
       const nomFichierPDF = `${auteurClean}-${objetClean}.pdf`;
 
-      // Récupération sécurisée du Blob via une Promise
-      const blob = await new Promise((resolve) => {
-        pdfMake.createPdf(docDefinition).getBlob(resolve);
-      });
+      // 2. Téléchargement forcé du PDF immédiatement
+      pdfMake.createPdf(docDefinition).download(nomFichierPDF);
 
-      const file = new File([blob], nomFichierPDF, { type: 'application/pdf' });
-      const destinataires = emailsSelectionnes.join(';');
-      const corpsTexteHTML = `Bonjour,\n\nVeuillez trouver ci-joint le rapport officiel de la DTSE concernant : "${brouillon.objet || 'Intervention technique'}".\n\nLot technique : ${brouillon.lot || 'Non spécifié'}\nDate du rapport : ${new Date().toLocaleDateString()}\n\nRestant à votre disposition.\n\nCordialement,\n\n${nomCompletAuteur}\nDTSE - DIRECTION TECHNIQUE DES SALLES ET DE L'EXPLOITATION`;
-
-      // 1. Essai de l'API native (très performant sur mobile/Mac Safari)
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        try {
-          await navigator.share({
-            files: [file],
-            title: `[DTSE] Rapport : ${brouillon.titre}`,
-            text: corpsTexteHTML
-          });
-        } catch (error) {
-          console.warn("Partage API annulé par l'utilisateur ou échoué", error);
-        }
-      } else {
-        // 2. Fallback Intelligent pour les PC Windows/Chrome : 
-        // L'API Share bug souvent ici, donc on télécharge le PDF ET on ouvre Outlook pré-rempli.
-        alert("Téléchargement du PDF... Une fenêtre Outlook va s'ouvrir, il vous suffira de glisser le fichier téléchargé dedans.");
+      // 3. Temporisation de 1.5 seconde pour éviter le conflit navigateur (téléchargement vs mailto)
+      setTimeout(() => {
+        // Les destinataires sont séparés par un point-virgule (fonctionne sur Outlook/Mail)
+        const destinataires = emailsSelectionnes.join(';');
+        const corpsTexteHTML = `Bonjour,\n\nVeuillez trouver ci-joint le rapport officiel de la DTSE concernant : "${brouillon.objet || 'Intervention technique'}".\n\nLot technique : ${brouillon.lot || 'Non spécifié'}\nDate du rapport : ${new Date().toLocaleDateString()}\n\nRestant à votre disposition.\n\nCordialement,\n\n${nomCompletAuteur}\nDTSE - DIRECTION TECHNIQUE DES SALLES ET DE L'EXPLOITATION`;
         
-        // Téléchargement forcé
-        pdfMake.createPdf(docDefinition).download(nomFichierPDF);
-        
-        // Ouverture Outlook
         const mailtoUrl = `mailto:${destinataires}?subject=${encodeURIComponent(`[DTSE] Rapport ${brouillon.lot || ''} : ${brouillon.titre}`)}&body=${encodeURIComponent(corpsTexteHTML)}`;
+        
+        // 4. Ouverture de la messagerie
         window.location.href = mailtoUrl;
-      }
+        
+        // 5. Fin du chargement
+        setEnCoursEnvoiMail(false);
+      }, 1500);
+
     } catch (err) {
-      console.error("Erreur lors de la génération PDF :", err);
-      alert("Erreur lors de la préparation du fichier.");
-    } finally {
-      // DÉBLOQUE L'ÉCRAN MÊME EN CAS DE PLANTAGE OU ANNULATION
+      console.error("Erreur de préparation de l'email :", err);
+      alert("Erreur lors de la préparation de l'e-mail.");
       setEnCoursEnvoiMail(false);
     }
   };
@@ -662,7 +650,7 @@ export default function App() {
       {enCoursEnvoiMail && (
         <div style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', backgroundColor: 'rgba(255,255,255,0.95)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', zIndex: 9998 }}>
           <div style={{ width: '45px', height: '45px', border: '3px solid #e2e8f0', borderTop: '3px solid #3b82f6', borderRadius: '50%', animation: 'rotateSpinner 0.6s linear infinite', marginBottom: '25px' }}></div>
-          <p style={{ fontWeight: 'bold', textTransform: 'uppercase', fontSize: '13px', letterSpacing: '1.5px', color: '#3b82f6' }}>Ouverture de l'application...</p>
+          <p style={{ fontWeight: 'bold', textTransform: 'uppercase', fontSize: '13px', letterSpacing: '1.5px', color: '#3b82f6' }}>Préparation du mail & Téléchargement...</p>
         </div>
       )}
 
@@ -868,11 +856,11 @@ export default function App() {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '15px', marginBottom: '30px' }}>
                     <div>
                       <h4 style={{ fontSize: '15px', fontWeight: 'bold', textTransform: 'uppercase', letterSpacing: '1px', margin: 0, color: '#0f172a' }}>📬 Diffusion par E-mail</h4>
-                      <p style={{ fontSize: '12px', color: '#64748b', margin: '6px 0 0 0' }}>Partagez le rapport directement via les outils de votre appareil.</p>
+                      <p style={{ fontSize: '12px', color: '#64748b', margin: '6px 0 0 0' }}>Génère le PDF, ouvre votre messagerie et il ne reste plus qu'à glisser la pièce jointe.</p>
                     </div>
                     
-                    <button onClick={partagerPdfNativement} className="btn btn-primary" style={{ backgroundColor: '#1e293b' }}>
-                      📲 Partager le rapport (PDF inclus)
+                    <button onClick={preparerEtEnvoyerMail} className="btn btn-primary" style={{ backgroundColor: '#1e293b' }}>
+                      📧 Télécharger & Préparer l'E-mail ({emailsSelectionnes.length})
                     </button>
                   </div>
 
