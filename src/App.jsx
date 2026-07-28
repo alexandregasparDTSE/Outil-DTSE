@@ -42,7 +42,7 @@ export default function App() {
   const [enCoursEnregistrement, setEnCoursEnregistrement] = useState(false);
   const [progressionSave, setProgressionSave] = useState(0);
   const [enCoursGenerationPDF, setEnCoursGenerationPDF] = useState(false);
-  const [enCoursEnvoiMail, setEnCoursEnvoiMail] = useState(false); // NOUVEAU: Etat pour l'envoi d'email
+  const [enCoursEnvoiMail, setEnCoursEnvoiMail] = useState(false);
 
   const [emailsSelectionnes, setEmailsSelectionnes] = useState([]);
   
@@ -92,11 +92,9 @@ export default function App() {
     nbrLuminaires: 100,
     coutKwh: 0.17,
     investissement: 11700,
-    // NOUVEAU: Structure pour le rapport de maintenance
     maintenanceTasks: [{ equipement: '', statut: 'OK', action: '', notes: '' }]
   });
 
-  // --- NOUVEAU : CALCULS AUTOMATIQUES DU ROI POUR L'AFFICHAGE EN TEMPS RÉEL ---
   const nbrHeuresAn = 24 * 365;
   const consoActuelleKwh = (Number(brouillon.puissanceActuelle) * Number(brouillon.nbrLuminaires) * nbrHeuresAn) / 1000;
   const coutActuelAn = consoActuelleKwh * Number(brouillon.coutKwh);
@@ -155,7 +153,6 @@ export default function App() {
     setIdBrouillonActif(id);
     const choisi = listeBrouillons.find(b => b.id === id);
     if (choisi) {
-        // Sécurité pour les anciens brouillons
         if (!choisi.maintenanceTasks) choisi.maintenanceTasks = [{ equipement: '', statut: 'OK', action: '', notes: '' }];
         setBrouillon(choisi);
     }
@@ -182,7 +179,7 @@ export default function App() {
       nbrLuminaires: 100,
       coutKwh: 0.17,
       investissement: 11700,
-      maintenanceTasks: [{ equipement: '', statut: 'OK', action: '', notes: '' }] // NOUVEAU
+      maintenanceTasks: [{ equipement: '', statut: 'OK', action: '', notes: '' }]
     };
     await setDoc(doc(db, "brouillons", idNouveau), nouveau);
     setIdBrouillonActif(idNouveau);
@@ -337,7 +334,6 @@ export default function App() {
     }
   };
 
-  // --- NOUVEAU: GESTION PDF POUR MAINTENANCE ENGIE ---
   const preparerStructurePDF = () => {
     let pdfContent = [];
     
@@ -349,7 +345,6 @@ export default function App() {
         margin: [0, 0, 0, 15]
       });
     } else if (brouillon.typologie === 'Maintenance') {
-      // PDF spécifique pour la maintenance ENGIE
       const objetFormatte = brouillon.objet ? brouillon.objet.toUpperCase() : 'NON DÉFINI';
       pdfContent.push({ 
         table: { widths: ['*'], body: [[{ text: `RAPPORT DE MAINTENANCE ENGIE : ${objetFormatte}`, fillColor: '#00a0dc', color: '#ffffff', alignment: 'center', bold: true, fontSize: 13, margin: [5, 10, 5, 10] }]] }, 
@@ -439,7 +434,6 @@ export default function App() {
         });
       }
     } else if (brouillon.typologie === 'Maintenance') {
-      // --- TABLEAU DE MAINTENANCE POUR PDF ---
       pdfContent.push(
         { text: 'DÉTAIL DE LA MAINTENANCE', fontSize: 11, bold: true, color: '#ffffff', fillColor: '#00a0dc', margin: [5, 4, 5, 4] },
         { text: brouillon.objet || 'Revue des équipements techniques.', fontSize: 10, lineHeight: 1.4, color: '#334155', margin: [5, 8, 5, 20] }
@@ -475,7 +469,7 @@ export default function App() {
         layout: 'lightHorizontalLines', margin: [0, 0, 0, 20]
       });
 
-    } else { // typologie === 'ROI'
+    } else { 
       pdfContent.push(
         { text: 'ANALYSE DE RENTABILITÉ ÉLECTRIQUE', fontSize: 11, bold: true, color: '#ffffff', fillColor: '#1e293b', margin: [5, 4, 5, 4] },
         { text: brouillon.objet || 'Rentabilité énergétique de l\'éclairage du site.', fontSize: 10, lineHeight: 1.4, color: '#334155', margin: [5, 8, 5, 20] },
@@ -573,7 +567,6 @@ export default function App() {
       
       window.location.href = mailtoUrl;
       
-      // On génère le PDF juste après pour que l'utilisateur l'ait en téléchargement et l'attache manuellement.
       genererPDF();
     } catch (err) {
       console.error(err);
@@ -581,55 +574,53 @@ export default function App() {
     }
   };
 
-  // --- NOUVEAU: FONCTION D'ENVOI AUTOMATIQUE PAR FIREBASE ---
-  const envoyerEmailAvecPieceJointe = async () => {
+  // --- NOUVEAU: SOLUTION 3 - PARTAGE NATIVE (API WEB SHARE) ---
+  const partagerPdfNativement = async () => {
     if (emailsSelectionnes.length === 0) {
       alert("❌ Veuillez sélectionner au moins un destinataire.");
       return;
     }
 
-    // 1. Avertissement temporaire
-    alert("Ceci est la fonction préparée pour l'envoi Firebase Cloud Functions.\n\nPour que cela fonctionne, vous devez configurer une Cloud Function Firebase et un service (Nodemailer/SendGrid). Le PDF va être généré en Base64.");
-
     setEnCoursEnvoiMail(true);
-    
+
     try {
       const pdfContent = preparerStructurePDF();
       const docDefinition = { content: pdfContent, defaultStyle: { font: 'Roboto' } };
       
-      const pdfDocGenerator = pdfMake.createPdf(docDefinition);
-      
-      // Récupération du PDF en base64 pour l'envoi par API API
-      pdfDocGenerator.getBase64(async (dataBase64) => {
-        
-        /*  === DEBUT DU CODE A DECOMMENTER QUAND LE BACKEND EST PRET ===
-        const payload = {
-          to: emailsSelectionnes,
-          subject: `[DTSE] Rapport ${brouillon.lot || ''} : ${brouillon.titre}`,
-          body: `Bonjour, veuillez trouver ci-joint le rapport...`,
-          attachmentBase64: dataBase64,
-          attachmentName: 'rapport-dtse.pdf'
-        };
+      // Nettoyage du nom de fichier
+      const auteurClean = nomCompletAuteur.replace(/\s+/g, '_');
+      const objetClean = (brouillon.objet || 'rapport').slice(0, 50).replace(/[<>:"\/\\|?*]/g, '').replace(/\s+/g, '_');
+      const nomFichierPDF = `${auteurClean}-${objetClean}.pdf`;
 
-        const response = await fetch('URL_DE_TA_CLOUD_FUNCTION_FIREBASE', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
+      // 1. Obtenir le PDF sous forme de Blob
+      pdfMake.createPdf(docDefinition).getBlob(async (blob) => {
+        // 2. Créer un objet File exploitable par le navigateur
+        const file = new File([blob], nomFichierPDF, { type: 'application/pdf' });
 
-        if(response.ok) {
-           alert("Email envoyé avec succès !");
+        // 3. Vérifier si le navigateur supporte le partage de fichiers
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          try {
+            const destinataires = emailsSelectionnes.join('; ');
+            
+            await navigator.share({
+              files: [file],
+              title: `[DTSE] Rapport : ${brouillon.titre}`,
+              text: `À copier dans le champ destinataire :\n${destinataires}\n\n---\nBonjour,\n\nVeuillez trouver ci-joint le rapport de la DTSE concernant "${brouillon.objet}".\n\nCordialement,\n${nomCompletAuteur}\nDTSE - DIRECTION TECHNIQUE DES SALLES ET DE L'EXPLOITATION`
+            });
+            
+            setEnCoursEnvoiMail(false);
+          } catch (error) {
+            console.error("Partage annulé ou échoué :", error);
+            setEnCoursEnvoiMail(false);
+          }
         } else {
-           alert("Erreur lors de l'envoi côté serveur.");
+          alert("⚠️ Le partage direct de fichier n'est pas supporté par votre navigateur (privilégiez Edge, Chrome ou Safari moderne). Utilisez plutôt le bouton 'Ouvrir via Outlook'.");
+          setEnCoursEnvoiMail(false);
         }
-        === FIN DU CODE A DECOMMENTER === */
-
-        console.log("PDF Base64 prêt à être envoyé :", dataBase64.substring(0, 100) + "...");
-        setEnCoursEnvoiMail(false);
       });
-
-    } catch(err) {
-      console.error(err);
+    } catch (err) {
+      console.error("Erreur lors de la génération PDF :", err);
+      alert("Erreur lors de la préparation du fichier.");
       setEnCoursEnvoiMail(false);
     }
   };
@@ -684,7 +675,7 @@ export default function App() {
       {enCoursEnvoiMail && (
         <div style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', backgroundColor: 'rgba(255,255,255,0.95)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', zIndex: 9998 }}>
           <div style={{ width: '45px', height: '45px', border: '3px solid #e2e8f0', borderTop: '3px solid #3b82f6', borderRadius: '50%', animation: 'rotateSpinner 0.6s linear infinite', marginBottom: '25px' }}></div>
-          <p style={{ fontWeight: 'bold', textTransform: 'uppercase', fontSize: '13px', letterSpacing: '1.5px', color: '#3b82f6' }}>Envoi automatique en cours...</p>
+          <p style={{ fontWeight: 'bold', textTransform: 'uppercase', fontSize: '13px', letterSpacing: '1.5px', color: '#3b82f6' }}>Ouverture de l'application...</p>
         </div>
       )}
 
@@ -760,7 +751,6 @@ export default function App() {
                     <label className="label-base">Type de document</label>
                     <select className="input-base" value={brouillon.typologie} onChange={(e) => setBrouillon({ ...brouillon, typologie: e.target.value })}>
                       <option value="Intervention">Rapport d'intervention</option>
-                      {/* NOUVEAU: Option Maintenance */}
                       <option value="Maintenance">Suivi de Maintenance ENGIE</option>
                       <option value="ROI">Calculateur de ROI Éclairage</option>
                     </select>
@@ -827,7 +817,6 @@ export default function App() {
                     <button onClick={() => setBrouillon({ ...brouillon, parties: [...brouillon.parties, { titre: '', contenu: '', images: [] }] })} className="btn btn-secondary" style={{ width: '100%', borderStyle: 'dashed', padding: '20px', color: '#475569', fontSize: '13px' }}>+ Ajouter une nouvelle section technique</button>
                   </div>
                 ) : brouillon.typologie === 'Maintenance' ? (
-                  // --- NOUVEAU: UI MAINTENANCE ENGIE ---
                   <div style={{ borderTop: '2px solid #f1f5f9', paddingTop: '35px' }}>
                     <h4 style={{ marginBottom: '15px' }}>Détail des équipements vérifiés</h4>
                     {brouillon.maintenanceTasks?.map((task, idx) => (
@@ -847,7 +836,6 @@ export default function App() {
                     <button onClick={() => setBrouillon({ ...brouillon, maintenanceTasks: [...(brouillon.maintenanceTasks || []), { equipement: '', statut: 'OK', action: '', notes: '' }] })} className="btn btn-secondary" style={{ width: '100%', borderStyle: 'dashed', padding: '15px', color: '#475569', fontSize: '13px' }}>+ Ajouter un équipement</button>
                   </div>
                 ) : (
-                  // --- MODIFIÉ: AFFICHAGE DES CALCULS DE ROI EN DIRECT ---
                   <div style={{ border: '1px solid #e2e8f0', borderRadius: '12px', padding: '35px', backgroundColor: '#f8fafc', marginBottom: '35px' }}>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '25px' }}>
                       <label className="label-base">Nbr luminaires: <input type="number" className="input-base" value={brouillon.nbrLuminaires} onChange={(e) => setBrouillon({ ...brouillon, nbrLuminaires: Number(e.target.value) })} /></label>
@@ -897,14 +885,13 @@ export default function App() {
                     </div>
                     
                     <div style={{ display: 'flex', gap: '10px' }}>
-                      {/* BOUTON OUTLOOK CLASSIQUE */}
                       <button onClick={declencherEmailOutlook} className="btn btn-outline">
                          Ouvrir via Outlook
                       </button>
                       
-                      {/* NOUVEAU BOUTON FIREBASE (AUTOMATIQUE AVEC PJ) */}
-                      <button onClick={envoyerEmailAvecPieceJointe} className="btn btn-primary" style={{ backgroundColor: '#1e293b' }}>
-                        📧 Envoyer Automatiquement ({emailsSelectionnes.length})
+                      {/* BOUTON SOLUTION 3 : WEB SHARE API */}
+                      <button onClick={partagerPdfNativement} className="btn btn-primary" style={{ backgroundColor: '#1e293b' }}>
+                        📲 Partager avec la pièce jointe ({emailsSelectionnes.length})
                       </button>
                     </div>
 
